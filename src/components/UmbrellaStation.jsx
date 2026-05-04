@@ -1,6 +1,6 @@
 import { useFBX } from '@react-three/drei'
 import { useRef, useEffect } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
 /** FBX often imports “lying down”; tweak if your export axis differs */
@@ -127,50 +127,10 @@ function findDoorRootRobust(fbx) {
   return bodies
 }
 
-function findCarouselRoot(object3D) {
-  let found = null
-  object3D.traverse((o) => {
-    if (!o.name) return
-    const n = o.name.toLowerCase()
-    if (
-      n.includes('carousel') ||
-      n.includes('hookarm') ||
-      n.includes('hook_post') ||
-      n.includes('hookpeg') ||
-      (n.includes('hook') && !n.includes('door')) ||
-      n.includes('turntable') ||
-      n.includes('spinner')
-    ) {
-      if (!found) {
-        let p = o
-        while (p && p.parent && p.parent !== object3D && p.parent.type !== 'Scene') {
-          const pn = (p.parent.name || '').toLowerCase()
-          if (
-            pn.includes('carousel') ||
-            pn.includes('hook') ||
-            pn.includes('base')
-          ) {
-            p = p.parent
-          } else break
-        }
-        found = p
-      }
-    }
-  })
-  return found
-}
-
-export default function UmbrellaStation({
-  currentStep,
-  doorVisible = true,
-  onModelHover,
-}) {
+export default function UmbrellaStation({ doorVisible = true, onModelHover }) {
   const fbx = useFBX('/UmbrellaDryer.fbx')
   const { camera, gl } = useThree()
-  const carouselRef = useRef()
   const doorAssemblyRef = useRef()
-  const carouselAngle = useRef(0)
-  const targetCarouselAngle = useRef(0)
 
   useEffect(() => {
     fbx.scale.setScalar(0.01)
@@ -183,9 +143,7 @@ export default function UmbrellaStation({
       if (c.isMesh) console.log('[FBX Mesh]', c.name)
     })
 
-    const carousel = findCarouselRoot(fbx)
     const doorAssembly = findDoorRootRobust(fbx)
-    carouselRef.current = carousel
     doorAssemblyRef.current = doorAssembly
 
     if (doorAssembly) {
@@ -197,11 +155,6 @@ export default function UmbrellaStation({
       )
     }
 
-    if (!carouselRef.current) {
-      console.warn(
-        '[UmbrellaStation] No carousel object matched by name; carousel will not spin. Check [FBX Mesh] logs above.'
-      )
-    }
     if (!doorAssemblyRef.current) {
       console.warn(
         '[UmbrellaStation] No door assembly found. Check [FBX Node] names (Door:1, Bodies).'
@@ -268,15 +221,6 @@ export default function UmbrellaStation({
   }, [doorVisible, fbx])
 
   useEffect(() => {
-    if (currentStep === 3) {
-      targetCarouselAngle.current += Math.PI / 4
-    }
-    if (currentStep === 5) {
-      targetCarouselAngle.current += Math.PI / 4
-    }
-  }, [currentStep])
-
-  useEffect(() => {
     const el = gl.domElement
     const raycaster = new THREE.Raycaster()
     const ndc = new THREE.Vector2()
@@ -314,17 +258,6 @@ export default function UmbrellaStation({
       el.removeEventListener('pointerleave', onLeave)
     }
   }, [fbx, camera, gl, onModelHover])
-
-  useFrame((state, delta) => {
-    if (carouselRef.current) {
-      carouselAngle.current = THREE.MathUtils.lerp(
-        carouselAngle.current,
-        targetCarouselAngle.current,
-        delta * 2
-      )
-      carouselRef.current.rotation.y = carouselAngle.current
-    }
-  })
 
   return (
     <group position={[0, -1, 0]}>

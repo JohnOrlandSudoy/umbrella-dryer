@@ -2,12 +2,35 @@ const STEPS = [
   { id: 0, icon: '\u{1F3E0}', title: 'Overview', desc: 'Smart Umbrella Dryer \u2014 8-slot carousel system with sensors.' },
   { id: 1, icon: '\u{1F6AA}', title: 'Door Opens', desc: 'Door opens automatically. Insert your wet umbrella.' },
   { id: 2, icon: '\u{2602}\u{FE0F}', title: 'Insert Umbrella', desc: 'Umbrella descends onto hook. Water drips into drain tray.' },
-  { id: 3, icon: '\u{1F504}', title: 'Carousel Rotates', desc: 'Carousel indexes 45\u00B0 to position umbrella into drying zone.' },
+  { id: 3, icon: '\u{1F390}', title: 'Airflow ready', desc: 'Umbrella stays on the hook; the drying zone fan and vents are aligned.' },
   { id: 4, icon: '\u{1F4A8}', title: 'Drying Starts', desc: 'Door closes. Blower + heater activate. Hot air circulates.' },
-  { id: 5, icon: '\u{2705}', title: 'Drying Complete', desc: 'Umbrella is dry! Door opens. Retrieve your umbrella.' },
+  { id: 5, icon: '\u{2705}', title: 'Drying Complete', desc: 'Fan eases off. Umbrella is dry! Door opens — retrieve when ready.' },
 ]
 
-export default function StepUI({ currentStep, onNext, onPrev }) {
+function formatMmSs(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${m}:${r.toString().padStart(2, '0')}`
+}
+
+export default function StepUI({
+  currentStep,
+  onNext,
+  onPrev,
+  durationSeconds = 60,
+  onDurationSecondsChange,
+  durationMin = 15,
+  durationMax = 900,
+  autoRun = false,
+  autoProgress = 0,
+  autoElapsedSec = 0,
+  effectiveDurationSec = 60,
+  onStartAuto,
+  onStopAuto,
+}) {
+  const remainingSec = Math.max(0, effectiveDurationSec - autoElapsedSec)
+
   return (
     <div
       style={{
@@ -70,6 +93,149 @@ export default function StepUI({ currentStep, onNext, onPrev }) {
         >
           {STEPS[currentStep].desc}
         </div>
+
+        {onStartAuto && onStopAuto && onDurationSecondsChange && (
+          <div
+            style={{
+              marginTop: '14px',
+              paddingTop: '12px',
+              borderTop: '1px solid rgba(255,255,255,0.12)',
+              fontFamily: 'system-ui, sans-serif',
+            }}
+          >
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 700,
+                color: '#7ec8ff',
+                marginBottom: '8px',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Auto run (hanggang tuyo / complete)
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '10px',
+              }}
+            >
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  color: '#e8f1ff',
+                  fontSize: '13px',
+                }}
+              >
+                <span title={`${durationMin}–${durationMax} s`}>Oras (seg)</span>
+                <input
+                  type="number"
+                  min={durationMin}
+                  max={durationMax}
+                  step={5}
+                  disabled={autoRun}
+                  value={durationSeconds}
+                  title={`Kabuuang oras hanggang matapos ang lahat ng step (${durationMin}–${durationMax} s)`}
+                  onChange={(e) => {
+                    const v = e.target.value === '' ? durationMin : Number(e.target.value)
+                    onDurationSecondsChange(Number.isFinite(v) ? v : durationMin)
+                  }}
+                  style={{
+                    width: '72px',
+                    padding: '6px 8px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(255,255,255,0.25)',
+                    background: autoRun ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0.35)',
+                    color: '#fff',
+                    fontSize: '14px',
+                  }}
+                />
+              </label>
+              {!autoRun ? (
+                <button
+                  type="button"
+                  onClick={onStartAuto}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '50px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #2a9d8f, #00bfff)',
+                    color: '#fff',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Start auto
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onStopAuto}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '50px',
+                    border: '1px solid rgba(255,107,53,0.6)',
+                    background: 'rgba(255,107,53,0.15)',
+                    color: '#ffb4a2',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+            <div
+              style={{
+                marginTop: '6px',
+                fontSize: '11px',
+                color: 'rgba(232,241,255,0.55)',
+              }}
+            >
+              Pantay ang oras sa bawat step (hal. 60s → ~10s kada step).
+            </div>
+            {autoRun && (
+              <div style={{ marginTop: '10px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: '12px',
+                    color: '#a8dadc',
+                    marginBottom: '4px',
+                  }}
+                >
+                  <span>{formatMmSs(autoElapsedSec)} / {formatMmSs(effectiveDurationSec)}</span>
+                  <span>Natitira: {formatMmSs(remainingSec)}</span>
+                </div>
+                <div
+                  style={{
+                    height: '6px',
+                    borderRadius: '4px',
+                    background: 'rgba(255,255,255,0.12)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${Math.round(autoProgress * 100)}%`,
+                      borderRadius: '4px',
+                      background: 'linear-gradient(90deg, #2a9d8f, #00bfff)',
+                      transition: 'width 0.15s ease-out',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Step dots */}

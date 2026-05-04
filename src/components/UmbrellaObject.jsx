@@ -209,8 +209,10 @@ export default function UmbrellaObject({
   visible = false,
   onArrived = () => {},
   currentStep = 0,
+  fanDrying = false,
 }) {
   const groupRef = useRef()
+  const wobbleRef = useRef()
   const arrived = useRef(false)
   const onArrivedRef = useRef(onArrived)
   onArrivedRef.current = onArrived
@@ -221,6 +223,7 @@ export default function UmbrellaObject({
     if (!visible || !groupRef.current) return
     groupRef.current.position.set(position[0], position[1], position[2])
     groupRef.current.rotation.set(0, 0, 0)
+    if (wobbleRef.current) wobbleRef.current.rotation.set(0, 0, 0)
     arrived.current = false
   }, [visible, position[0], position[1], position[2]])
 
@@ -249,6 +252,32 @@ export default function UmbrellaObject({
         delta * 2.8
       )
     }
+    if (wobbleRef.current) {
+      if (fanDrying && dist <= 0.05) {
+        const t = state.clock.elapsedTime
+        const a = 0.048
+        wobbleRef.current.rotation.x =
+          Math.sin(t * 6.8) * a + Math.sin(t * 4.15) * a * 0.38
+        wobbleRef.current.rotation.z = Math.cos(t * 5.9) * a * 0.72
+        wobbleRef.current.rotation.y = Math.sin(t * 4.4) * 0.022
+      } else {
+        wobbleRef.current.rotation.x = THREE.MathUtils.lerp(
+          wobbleRef.current.rotation.x,
+          0,
+          delta * 5
+        )
+        wobbleRef.current.rotation.y = THREE.MathUtils.lerp(
+          wobbleRef.current.rotation.y,
+          0,
+          delta * 5
+        )
+        wobbleRef.current.rotation.z = THREE.MathUtils.lerp(
+          wobbleRef.current.rotation.z,
+          0,
+          delta * 5
+        )
+      }
+    }
     if (!arrived.current && dist < 0.06) {
       arrived.current = true
       onArrivedRef.current?.()
@@ -262,21 +291,23 @@ export default function UmbrellaObject({
 
   return (
     <group ref={groupRef} position={position}>
-      {variant === 'folding' ? (
-        <FoldingUmbrella
-          fabric={fabric}
-          wetness={wetness}
-          currentStep={currentStep}
-          jCurve={jCurveFolding}
-        />
-      ) : (
-        <LongUmbrella
-          fabric={fabric}
-          wetness={wetness}
-          currentStep={currentStep}
-          jCurve={jCurveLong}
-        />
-      )}
+      <group ref={wobbleRef}>
+        {variant === 'folding' ? (
+          <FoldingUmbrella
+            fabric={fabric}
+            wetness={wetness}
+            currentStep={currentStep}
+            jCurve={jCurveFolding}
+          />
+        ) : (
+          <LongUmbrella
+            fabric={fabric}
+            wetness={wetness}
+            currentStep={currentStep}
+            jCurve={jCurveLong}
+          />
+        )}
+      </group>
     </group>
   )
 }

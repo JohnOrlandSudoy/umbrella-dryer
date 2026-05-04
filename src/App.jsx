@@ -1,11 +1,13 @@
-import { useState, Suspense, useCallback } from 'react'
+import { useState, useEffect, useRef, Suspense, useCallback } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Environment, ContactShadows, Html } from '@react-three/drei'
 import * as THREE from 'three'
 import UmbrellaStation from './components/UmbrellaStation'
 import UmbrellaObject from './components/UmbrellaObject'
 import WaterDrops from './components/WaterDrops'
+import DryingAirflow from './components/DryingAirflow'
 import StepUI from './components/StepUI'
+import SensorDisplayPanel from './components/SensorDisplayPanel'
 
 /** Steps na “bukas” ang pintuan sa flow — auto-hide ang door assembly. */
 const DOOR_AUTO_HIDDEN_STEPS = [1, 2, 5]
@@ -23,6 +25,19 @@ const UMBRELLA_COLORS = {
   folding: '#18181c',
 }
 
+const STEP_COUNT = 6
+const MIN_DURATION_SEC = 15
+const MAX_DURATION_SEC = 900
+
+function syncUmbrellaToStep(step, setVisible, setArrived) {
+  if (step >= 2) setVisible(true)
+  else {
+    setVisible(false)
+    setArrived(false)
+  }
+  if (step >= 3) setArrived(true)
+}
+
 export default function App() {
   const [currentStep, setCurrentStep] = useState(0)
   const [umbrellaVisible, setUmbrellaVisible] = useState(false)
@@ -31,6 +46,13 @@ export default function App() {
   const [umbrellaVariant, setUmbrellaVariant] = useState('long')
   /** Kapag false at hindi auto-hidden step, itinatago ang door (manual). Default true. */
   const [showDoorManual, setShowDoorManual] = useState(true)
+
+  /** Auto demo: kabuuang oras (segundo) hanggang matapos ang lahat ng step → tuyo / complete. */
+  const [durationSeconds, setDurationSeconds] = useState(60)
+  const [autoRun, setAutoRun] = useState(false)
+  const [autoElapsedSec, setAutoElapsedSec] = useState(0)
+  const autoStartMs = useRef(0)
+  const autoLastStepRef = useRef(-1)
 
   const doorAutoHidden = DOOR_AUTO_HIDDEN_STEPS.includes(currentStep)
   const doorVisible = doorAutoHidden ? false : showDoorManual
@@ -42,12 +64,15 @@ export default function App() {
   }, [])
 
   const handleNext = () => {
+    setAutoRun(false)
     const next = Math.min(currentStep + 1, 5)
     setCurrentStep(next)
     if (next === 2) setUmbrellaVisible(true)
+    if (next >= 3) setUmbrellaArrived(true)
   }
 
   const handlePrev = () => {
+    setAutoRun(false)
     const prev = Math.max(currentStep - 1, 0)
     setCurrentStep(prev)
     if (prev < 2) {
@@ -55,6 +80,63 @@ export default function App() {
       setUmbrellaArrived(false)
     }
   }
+
+  const effectiveDuration = Math.min(
+    MAX_DURATION_SEC,
+    Math.max(MIN_DURATION_SEC, Number(durationSeconds) || MIN_DURATION_SEC)
+  )
+
+  useEffect(() => {
+    if (!autoRun) return undefined
+
+    autoStartMs.current = Date.now()
+    autoLastStepRef.current = 0
+    setAutoElapsedSec(0)
+    setCurrentStep(0)
+    syncUmbrellaToStep(0, setUmbrellaVisible, setUmbrellaArrived)
+
+    const tickMs = 200
+    const id = setInterval(() => {
+      const elapsedMs = Date.now() - autoStartMs.current
+      const elapsedSec = elapsedMs / 1000
+      setAutoElapsedSec(elapsedSec)
+
+      const totalMs = effectiveDuration * 1000
+      if (elapsedMs >= totalMs) {
+        clearInterval(id)
+        setAutoElapsedSec(effectiveDuration)
+        autoLastStepRef.current = 5
+        setCurrentStep(5)
+        syncUmbrellaToStep(5, setUmbrellaVisible, setUmbrellaArrived)
+        setAutoRun(false)
+        return
+      }
+
+      const segmentMs = totalMs / STEP_COUNT
+      const step = Math.min(5, Math.floor(elapsedMs / segmentMs))
+      if (autoLastStepRef.current !== step) {
+        autoLastStepRef.current = step
+        syncUmbrellaToStep(step, setUmbrellaVisible, setUmbrellaArrived)
+        setCurrentStep(step)
+      }
+    }, tickMs)
+
+    return () => clearInterval(id)
+  }, [autoRun, effectiveDuration])
+
+  const startAuto = useCallback(() => {
+    setDurationSeconds(effectiveDuration)
+    setAutoRun(true)
+  }, [effectiveDuration])
+
+  const stopAuto = useCallback(() => {
+    setAutoRun(false)
+    setAutoElapsedSec(0)
+  }, [])
+
+  const autoProgress = autoRun
+    ? Math.min(1, autoElapsedSec / effectiveDuration)
+    : 0
 
   return (
     <div
@@ -103,11 +185,7 @@ export default function App() {
             </Html>
           }
         >
-          <UmbrellaStation
-            currentStep={currentStep}
-            doorVisible={doorVisible}
-            onModelHover={handleModelHover}
-          />
+          <UmbrellaStation doorVisible={doorVisible} onModelHover={handleModelHover} />
 
           <UmbrellaObject
             key={umbrellaVariant}
@@ -119,7 +197,17 @@ export default function App() {
             color={UMBRELLA_COLORS[umbrellaVariant]}
             wetness={currentStep <= 3 ? 1.0 : currentStep === 4 ? 0.5 : 0.05}
             currentStep={currentStep}
+            fanDrying={currentStep === 5}
             onArrived={() => setUmbrellaArrived(true)}
+          />
+
+          <DryingAirflow
+            active={currentStep === 5 && umbrellaVisible}
+            target={[
+              UMBRELLA_INSIDE_POS[0],
+              UMBRELLA_INSIDE_POS[1] + 0.1,
+              UMBRELLA_INSIDE_POS[2],
+            ]}
           />
 
           <WaterDrops
@@ -257,6 +345,12 @@ export default function App() {
         </div>
       </div>
 
+      <SensorDisplayPanel
+        currentStep={currentStep}
+        umbrellaVisible={umbrellaVisible}
+        umbrellaVariant={umbrellaVariant}
+      />
+
       <button
         type="button"
         onClick={() => setShowDoorManual((v) => !v)}
@@ -295,6 +389,16 @@ export default function App() {
         currentStep={currentStep}
         onNext={handleNext}
         onPrev={handlePrev}
+        durationSeconds={durationSeconds}
+        onDurationSecondsChange={setDurationSeconds}
+        durationMin={MIN_DURATION_SEC}
+        durationMax={MAX_DURATION_SEC}
+        autoRun={autoRun}
+        autoProgress={autoProgress}
+        autoElapsedSec={autoElapsedSec}
+        effectiveDurationSec={effectiveDuration}
+        onStartAuto={startAuto}
+        onStopAuto={stopAuto}
       />
     </div>
   )
