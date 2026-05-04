@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Suspense, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Environment, ContactShadows, Html } from '@react-three/drei'
 import * as THREE from 'three'
@@ -8,26 +8,24 @@ import WaterDrops from './components/WaterDrops'
 import DryingAirflow from './components/DryingAirflow'
 import StepUI from './components/StepUI'
 import SensorDisplayPanel from './components/SensorDisplayPanel'
+import {
+  TARGET_MOISTURE_PERCENT,
+  INTRO_DWELL_SEC,
+  rollSimulatedMoisture,
+  computeDryDurationSeconds,
+  moistureAlongDryingTimeline,
+} from './sim/moistureSimulation'
 
-/** Steps na “bukas” ang pintuan sa flow — auto-hide ang door assembly. */
 const DOOR_AUTO_HIDDEN_STEPS = [1, 2, 5]
 
-/**
- * Align sa carousel hook: mas malapit sa poste (-X), mas pababa (Y), konting Z.
- * Fine-tune dito kung iba ang sukat ng FBX sa device mo.
- */
-/** World position ng payong sa loob — mas negative na Y = mas pababa. */
-const UMBRELLA_INSIDE_POS = [0.15, -0.64, 0.06]
+/** Hook / canopy position inside chamber (raised for more realistic hanger height) */
+const UMBRELLA_INSIDE_POS = [0.15, -0.5, 0.06]
 const UMBRELLA_HANG_EULER = [0.12, -0.72, 0.045]
 
 const UMBRELLA_COLORS = {
   long: '#9b2d3d',
   folding: '#18181c',
 }
-
-const STEP_COUNT = 6
-const MIN_DURATION_SEC = 15
-const MAX_DURATION_SEC = 900
 
 function syncUmbrellaToStep(step, setVisible, setArrived) {
   if (step >= 2) setVisible(true)
@@ -42,101 +40,179 @@ export default function App() {
   const [currentStep, setCurrentStep] = useState(0)
   const [umbrellaVisible, setUmbrellaVisible] = useState(false)
   const [umbrellaArrived, setUmbrellaArrived] = useState(false)
-  /** `long` = mahaba pink sketch; `folding` = maliit na compact na folding. */
   const [umbrellaVariant, setUmbrellaVariant] = useState('long')
-  /** Kapag false at hindi auto-hidden step, itinatago ang door (manual). Default true. */
   const [showDoorManual, setShowDoorManual] = useState(true)
 
-  /** Auto demo: kabuuang oras (segundo) hanggang matapos ang lahat ng step → tuyo / complete. */
-  const [durationSeconds, setDurationSeconds] = useState(60)
-  const [autoRun, setAutoRun] = useState(false)
-  const [autoElapsedSec, setAutoElapsedSec] = useState(0)
-  const autoStartMs = useRef(0)
-  const autoLastStepRef = useRef(-1)
+  /** Preset before roll (also used when manual Next reaches insert step) */
+  const [wetnessPreset, setWetnessPreset] = useState('random')
+
+  /** 'low' | 'medium' | 'high' — matches moistureSimulation EQUIPMENT keys */
+  const [heaterLevel, setHeaterLevel] = useState('medium')
+  const [fanLevel, setFanLevel] = useState('medium')
+
+  const [scenarioRunning, setScenarioRunning] = useState(false)
+
+  /** After loading sample; cleared when revisiting steps below insert */
+  const moistureRolledRef = useRef(false)
+
+  const [simulatedWaterMl, setSimulatedWaterMl] = useState(null)
+  const [initialMoisturePercent, setInitialMoisturePercent] = useState(0)
+  const [moisturePercent, setMoisturePercent] = useState(0)
+
+  const [lastDryingRecordedSec, setLastDryingRecordedSec] = useState(null)
+  const [cycleLog, setCycleLog] = useState([])
+  const [dryingElapsedSec, setDryingElapsedSec] = useState(0)
+  const [plannedDryingSec, setPlannedDryingSec] = useState(null)
+
+  const dryingStartMs = useRef(null)
+  const dryingTotalSecRef = useRef(8)
+  const dryingInitialSnapshotRef = useRef(0)
+  const dryingLogMetaRef = useRef({
+    simulatedWaterMl: null,
+    heaterLevel: 'medium',
+    fanLevel: 'medium',
+  })
+  dryingLogMetaRef.current = { simulatedWaterMl, heaterLevel, fanLevel }
 
   const doorAutoHidden = DOOR_AUTO_HIDDEN_STEPS.includes(currentStep)
   const doorVisible = doorAutoHidden ? false : showDoorManual
 
-  /** Tooltip para sa FBX hover — nasa labas ng Canvas (hindi puwede ang <div> sa loob ng R3F). */
   const [modelHover, setModelHover] = useState(null)
   const handleModelHover = useCallback((info) => {
     setModelHover(info)
   }, [])
 
+  const umbrellaLoadedForDisplay = umbrellaVisible && currentStep >= 2
+
+  const applyMoistureSample = useCallback(
+    (r) => {
+      setSimulatedWaterMl(r.simulatedWaterMl)
+      setInitialMoisturePercent(r.initialMoisturePercent)
+      setMoisturePercent(r.initialMoisturePercent)
+      moistureRolledRef.current = true
+    },
+    [setSimulatedWaterMl, setInitialMoisturePercent, setMoisturePercent]
+  )
+
+  const clearMoistureSample = useCallback(() => {
+    moistureRolledRef.current = false
+    setSimulatedWaterMl(null)
+    setInitialMoisturePercent(0)
+    setMoisturePercent(0)
+    setLastDryingRecordedSec(null)
+    setDryingElapsedSec(0)
+  }, [])
+
+  const goToStep = useCallback(
+    (step) => {
+      const next = Math.max(0, Math.min(5, step))
+      setCurrentStep(next)
+      syncUmbrellaToStep(next, setUmbrellaVisible, setUmbrellaArrived)
+    },
+    []
+  )
+
+  /** Timed intro: auto-advance Overview → Door → Insert → Airflow */
+  useEffect(() => {
+    if (!scenarioRunning || currentStep >= 4) return undefined
+    const id = window.setTimeout(() => {
+      goToStep(currentStep + 1)
+    }, INTRO_DWELL_SEC * 1000)
+    return () => clearTimeout(id)
+  }, [scenarioRunning, currentStep, goToStep])
+
+  /** Drying physics on step 4 */
+  useEffect(() => {
+    if (currentStep !== 4) {
+      dryingStartMs.current = null
+      setDryingElapsedSec(0)
+      setPlannedDryingSec(null)
+      return undefined
+    }
+
+    const total = computeDryDurationSeconds(initialMoisturePercent, heaterLevel, fanLevel)
+    dryingTotalSecRef.current = total
+    setPlannedDryingSec(total)
+    dryingInitialSnapshotRef.current = initialMoisturePercent
+    dryingStartMs.current = Date.now()
+
+    const id = window.setInterval(() => {
+      const elapsed = dryingStartMs.current
+        ? (Date.now() - dryingStartMs.current) / 1000
+        : 0
+      const T = dryingTotalSecRef.current
+      setDryingElapsedSec(elapsed)
+      const m = moistureAlongDryingTimeline(dryingInitialSnapshotRef.current, elapsed, T)
+      setMoisturePercent(Number(m.toFixed(2)))
+
+      if (elapsed >= T) {
+        window.clearInterval(id)
+        setMoisturePercent(TARGET_MOISTURE_PERCENT)
+        setLastDryingRecordedSec(Number(T.toFixed(2)))
+
+        const meta = dryingLogMetaRef.current
+        const record = {
+          at: Date.now(),
+          simulatedWaterMl: meta.simulatedWaterMl,
+          initialMoisturePercent: dryingInitialSnapshotRef.current,
+          dryingSeconds: Number(T.toFixed(2)),
+          heaterLevel: meta.heaterLevel,
+          fanLevel: meta.fanLevel,
+        }
+        setCycleLog((rows) => [record, ...rows].slice(0, 20))
+
+        setScenarioRunning(false)
+        goToStep(5)
+      }
+    }, 100)
+
+    return () => window.clearInterval(id)
+  }, [currentStep, initialMoisturePercent, heaterLevel, fanLevel, goToStep])
+
+  const estimatedDryDuration = computeDryDurationSeconds(
+    initialMoisturePercent || 35,
+    heaterLevel,
+    fanLevel
+  )
+
+  const startTimedSimulation = useCallback(() => {
+    clearMoistureSample()
+    const r = rollSimulatedMoisture(wetnessPreset)
+    applyMoistureSample(r)
+    setScenarioRunning(true)
+    goToStep(0)
+  }, [wetnessPreset, applyMoistureSample, clearMoistureSample, goToStep])
+
+  const stopScenario = useCallback(() => {
+    setScenarioRunning(false)
+    dryingStartMs.current = null
+  }, [])
+
   const handleNext = () => {
-    setAutoRun(false)
+    stopScenario()
     const next = Math.min(currentStep + 1, 5)
+    if (next === 2 && !moistureRolledRef.current) {
+      const r = rollSimulatedMoisture(wetnessPreset)
+      applyMoistureSample(r)
+    }
     setCurrentStep(next)
-    if (next === 2) setUmbrellaVisible(true)
-    if (next >= 3) setUmbrellaArrived(true)
+    syncUmbrellaToStep(next, setUmbrellaVisible, setUmbrellaArrived)
   }
 
   const handlePrev = () => {
-    setAutoRun(false)
+    stopScenario()
     const prev = Math.max(currentStep - 1, 0)
+    if (prev < 2) clearMoistureSample()
     setCurrentStep(prev)
-    if (prev < 2) {
-      setUmbrellaVisible(false)
-      setUmbrellaArrived(false)
-    }
+    syncUmbrellaToStep(prev, setUmbrellaVisible, setUmbrellaArrived)
   }
 
-  const effectiveDuration = Math.min(
-    MAX_DURATION_SEC,
-    Math.max(MIN_DURATION_SEC, Number(durationSeconds) || MIN_DURATION_SEC)
-  )
-
-  useEffect(() => {
-    if (!autoRun) return undefined
-
-    autoStartMs.current = Date.now()
-    autoLastStepRef.current = 0
-    setAutoElapsedSec(0)
-    setCurrentStep(0)
-    syncUmbrellaToStep(0, setUmbrellaVisible, setUmbrellaArrived)
-
-    const tickMs = 200
-    const id = setInterval(() => {
-      const elapsedMs = Date.now() - autoStartMs.current
-      const elapsedSec = elapsedMs / 1000
-      setAutoElapsedSec(elapsedSec)
-
-      const totalMs = effectiveDuration * 1000
-      if (elapsedMs >= totalMs) {
-        clearInterval(id)
-        setAutoElapsedSec(effectiveDuration)
-        autoLastStepRef.current = 5
-        setCurrentStep(5)
-        syncUmbrellaToStep(5, setUmbrellaVisible, setUmbrellaArrived)
-        setAutoRun(false)
-        return
-      }
-
-      const segmentMs = totalMs / STEP_COUNT
-      const step = Math.min(5, Math.floor(elapsedMs / segmentMs))
-      if (autoLastStepRef.current !== step) {
-        autoLastStepRef.current = step
-        syncUmbrellaToStep(step, setUmbrellaVisible, setUmbrellaArrived)
-        setCurrentStep(step)
-      }
-    }, tickMs)
-
-    return () => clearInterval(id)
-  }, [autoRun, effectiveDuration])
-
-  const startAuto = useCallback(() => {
-    setDurationSeconds(effectiveDuration)
-    setAutoRun(true)
-  }, [effectiveDuration])
-
-  const stopAuto = useCallback(() => {
-    setAutoRun(false)
-    setAutoElapsedSec(0)
-  }, [])
-
-  const autoProgress = autoRun
-    ? Math.min(1, autoElapsedSec / effectiveDuration)
+  const visualWetness = umbrellaLoadedForDisplay
+    ? Math.min(1, Math.max(0, moisturePercent / 100))
     : 0
+
+  const showWaterDrips =
+    umbrellaArrived && currentStep >= 2 && currentStep <= 3 && moisturePercent > 22
 
   return (
     <div
@@ -195,14 +271,14 @@ export default function App() {
             hangEuler={UMBRELLA_HANG_EULER}
             variant={umbrellaVariant}
             color={UMBRELLA_COLORS[umbrellaVariant]}
-            wetness={currentStep <= 3 ? 1.0 : currentStep === 4 ? 0.5 : 0.05}
+            wetness={visualWetness}
             currentStep={currentStep}
-            fanDrying={currentStep === 5}
+            fanDrying={currentStep === 4}
             onArrived={() => setUmbrellaArrived(true)}
           />
 
           <DryingAirflow
-            active={currentStep === 5 && umbrellaVisible}
+            active={currentStep === 4 && umbrellaVisible}
             target={[
               UMBRELLA_INSIDE_POS[0],
               UMBRELLA_INSIDE_POS[1] + 0.1,
@@ -211,7 +287,7 @@ export default function App() {
           />
 
           <WaterDrops
-            active={umbrellaArrived && currentStep >= 2 && currentStep <= 3}
+            active={showWaterDrips}
             origin={[
               UMBRELLA_INSIDE_POS[0],
               UMBRELLA_INSIDE_POS[1] + 0.12,
@@ -292,9 +368,10 @@ export default function App() {
               color: '#7ec8ff',
               marginBottom: 8,
               letterSpacing: '0.04em',
+              textTransform: 'uppercase',
             }}
           >
-            Payong (design)
+            Umbrella type
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -317,7 +394,7 @@ export default function App() {
                 cursor: 'pointer',
               }}
             >
-              Mahaba (pink)
+              Stick (pink)
             </button>
             <button
               type="button"
@@ -346,9 +423,16 @@ export default function App() {
       </div>
 
       <SensorDisplayPanel
-        currentStep={currentStep}
-        umbrellaVisible={umbrellaVisible}
+        umbrellaLoaded={umbrellaLoadedForDisplay}
+        moisturePercent={moisturePercent}
+        simulatedWaterMl={simulatedWaterMl}
         umbrellaVariant={umbrellaVariant}
+        currentStep={currentStep}
+        dryingElapsedSec={dryingElapsedSec}
+        dryingTotalSec={currentStep === 4 ? plannedDryingSec : null}
+        lastCompletedDryingSec={lastDryingRecordedSec}
+        heaterLevel={heaterLevel}
+        fanLevel={fanLevel}
       />
 
       <button
@@ -357,8 +441,8 @@ export default function App() {
         disabled={doorAutoHidden}
         title={
           doorAutoHidden
-            ? 'Naka-auto hide habang bukas ang pintuan sa step na ito'
-            : 'Itago / ipakita ang pintuan (saradong steps lang)'
+            ? 'Door is forced hidden while open in this step'
+            : 'Show or hide the door (steps with cabinet closed only)'
         }
         style={{
           position: 'fixed',
@@ -379,26 +463,37 @@ export default function App() {
         }}
       >
         {doorAutoHidden
-          ? '🚪 Auto-hidden (open)'
+          ? 'Door hidden (auto)'
           : showDoorManual
-            ? '🚪 Hide door'
-            : '🚪 Show door'}
+            ? 'Hide door'
+            : 'Show door'}
       </button>
 
       <StepUI
         currentStep={currentStep}
         onNext={handleNext}
         onPrev={handlePrev}
-        durationSeconds={durationSeconds}
-        onDurationSecondsChange={setDurationSeconds}
-        durationMin={MIN_DURATION_SEC}
-        durationMax={MAX_DURATION_SEC}
-        autoRun={autoRun}
-        autoProgress={autoProgress}
-        autoElapsedSec={autoElapsedSec}
-        effectiveDurationSec={effectiveDuration}
-        onStartAuto={startAuto}
-        onStopAuto={stopAuto}
+        nextDisabledDuringDrying={currentStep === 4}
+        wetnessPreset={wetnessPreset}
+        onWetnessPresetChange={setWetnessPreset}
+        heaterLevel={heaterLevel}
+        fanLevel={fanLevel}
+        onHeaterChange={setHeaterLevel}
+        onFanChange={setFanLevel}
+        disableEquipmentDuringDrying={currentStep === 4}
+        onStartTimedSimulation={startTimedSimulation}
+        onStopTimedSimulation={stopScenario}
+        scenarioRunning={scenarioRunning}
+        introDwellSec={INTRO_DWELL_SEC}
+        targetMoisturePercent={TARGET_MOISTURE_PERCENT}
+        initialMoisturePercent={initialMoisturePercent}
+        simulatedWaterMl={simulatedWaterMl}
+        moisturePercent={moisturePercent}
+        estimatedDryDurationSec={estimatedDryDuration}
+        dryingElapsedSec={dryingElapsedSec}
+        dryingTotalSec={plannedDryingSec ?? undefined}
+        lastDryingRecordedSec={lastDryingRecordedSec}
+        cycleLog={cycleLog}
       />
     </div>
   )

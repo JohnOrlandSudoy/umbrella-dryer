@@ -1,16 +1,11 @@
-import { useState, useEffect, useRef } from 'react'
+import { SYSTEM_STATUS as SS } from '../sim/systemStatusLabels'
+import { EQUIPMENT } from '../sim/moistureSimulation'
 
-/** Katumbas ng spec: Pre-Heat → Drying → Cool-Down → Complete */
-export const SYSTEM_STATUS = {
-  PRE_HEAT: 'Pre-Heat',
-  DRYING: 'Drying',
-  COOL_DOWN: 'Cool-Down',
-  COMPLETE: 'Complete',
-}
+export { SYSTEM_STATUS } from '../sim/systemStatusLabels'
 
-function moistureLevelFromPercent(p) {
-  if (p >= 52) return 'Heavy'
-  if (p >= 20) return 'Medium'
+function moistureLevelLabel(pct) {
+  if (pct >= 52) return 'Heavy'
+  if (pct >= 20) return 'Medium'
   return 'Light'
 }
 
@@ -18,103 +13,18 @@ function dryWeightGrams(variant) {
   return variant === 'folding' ? 318 : 468
 }
 
-function lerp01(a, b, t) {
-  const x = Math.min(1, Math.max(0, t))
-  return a + (b - a) * x
-}
-
-/**
- * Demo / placeholder para sa hardware sensors.
- * Kapag may tunay na API, palitan ang loob ng hook na ito ng fetch/WebSocket.
- */
-export function useSensorSimulation({
-  currentStep,
-  umbrellaVisible,
-  umbrellaVariant,
-}) {
-  const [moisturePercent, setMoisturePercent] = useState(0)
-  const [moistureLevel, setMoistureLevel] = useState('Light')
-  const [weightGrams, setWeightGrams] = useState(0)
-  const [dryingSeconds, setDryingSeconds] = useState(0)
-  const [systemStatus, setSystemStatus] = useState(SYSTEM_STATUS.PRE_HEAT)
-
-  const stepEnteredAt = useRef(Date.now())
-  const dryingTotalRef = useRef(0)
-
-  useEffect(() => {
-    stepEnteredAt.current = Date.now()
-  }, [currentStep])
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      const tInStep = (Date.now() - stepEnteredAt.current) / 1000
-      const hasLoad = umbrellaVisible && currentStep >= 2
-
-      if (!hasLoad) {
-        dryingTotalRef.current = 0
-        setMoisturePercent(0)
-        setMoistureLevel('Light')
-        setWeightGrams(0)
-        setDryingSeconds(0)
-        setSystemStatus(SYSTEM_STATUS.PRE_HEAT)
-        return
-      }
-
-      let m = 0
-      let status = SYSTEM_STATUS.PRE_HEAT
-
-      if (currentStep <= 3) {
-        m = 84 + Math.sin(Date.now() / 900) * 1.5
-        status = SYSTEM_STATUS.PRE_HEAT
-      } else if (currentStep === 4) {
-        status = SYSTEM_STATUS.DRYING
-        const drySpan = 28
-        const u = Math.min(1, tInStep / drySpan)
-        m = lerp01(78, 14, u)
-        dryingTotalRef.current += 0.25
-        setDryingSeconds(Math.floor(dryingTotalRef.current))
-      } else if (currentStep === 5) {
-        if (tInStep < 5) {
-          status = SYSTEM_STATUS.COOL_DOWN
-          m = lerp01(14, 5, tInStep / 5)
-        } else {
-          status = SYSTEM_STATUS.COMPLETE
-          m = 3.2 + Math.sin(Date.now() / 1200) * 0.35
-        }
-      }
-
-      if (currentStep < 4) {
-        dryingTotalRef.current = 0
-        setDryingSeconds(0)
-      }
-
-      setMoisturePercent(m)
-      setMoistureLevel(moistureLevelFromPercent(m))
-      const dry = dryWeightGrams(umbrellaVariant)
-      setWeightGrams(Math.round(dry + m * 1.85))
-      setSystemStatus(status)
-    }, 250)
-
-    return () => clearInterval(id)
-  }, [currentStep, umbrellaVisible, umbrellaVariant])
-
-  return {
-    moisturePercent,
-    moistureLevel,
-    weightGrams,
-    dryingSeconds,
-    systemStatus,
-  }
-}
-
 export default function SensorDisplayPanel({
-  currentStep,
-  umbrellaVisible,
+  umbrellaLoaded,
+  moisturePercent,
+  simulatedWaterMl,
   umbrellaVariant,
+  currentStep,
+  dryingElapsedSec = 0,
+  dryingTotalSec = null,
+  lastCompletedDryingSec = null,
+  heaterLevel = 'medium',
+  fanLevel = 'medium',
 }) {
-  const { moisturePercent, moistureLevel, weightGrams, dryingSeconds, systemStatus } =
-    useSensorSimulation({ currentStep, umbrellaVisible, umbrellaVariant })
-
   const row = (label, value) => (
     <div
       style={{
@@ -131,14 +41,46 @@ export default function SensorDisplayPanel({
     </div>
   )
 
+  let systemStatus = SS.PRE_HEAT
+  if (!umbrellaLoaded) {
+    systemStatus = SS.PRE_HEAT
+  } else if (currentStep <= 3) {
+    systemStatus = SS.PRE_HEAT
+  } else if (currentStep === 4) {
+    systemStatus = SS.DRYING
+  } else {
+    systemStatus = SS.COMPLETE
+  }
+
+  const moistureLevel = umbrellaLoaded ? moistureLevelLabel(moisturePercent) : '—'
+  const pctDisplay =
+    umbrellaLoaded ? `${moisturePercent.toFixed(1)} %` : '—'
+
+  const dry = dryWeightGrams(umbrellaVariant)
+  const weightGrams = umbrellaLoaded
+    ? Math.round(dry + moisturePercent * 1.85)
+    : '—'
+
+  const dripTimer =
+    currentStep === 4 && dryingTotalSec != null
+      ? `${Math.floor(dryingElapsedSec)} s / ${Math.ceil(dryingTotalSec)} s`
+      : lastCompletedDryingSec != null
+        ? `${lastCompletedDryingSec.toFixed(1)} s (last)`
+        : '—'
+
   const statusColor =
-    systemStatus === SYSTEM_STATUS.DRYING
+    systemStatus === SS.DRYING
       ? '#ffb347'
-      : systemStatus === SYSTEM_STATUS.COMPLETE
+      : systemStatus === SS.COMPLETE
         ? '#6ee7b7'
-        : systemStatus === SYSTEM_STATUS.COOL_DOWN
-          ? '#7ec8ff'
-          : '#a8dadc'
+        : '#a8dadc'
+
+  const heaterW = EQUIPMENT.heater[heaterLevel]?.electricalW ?? '—'
+  const fanW = EQUIPMENT.fan[fanLevel]?.electricalW ?? '—'
+  const approxLoadW =
+    typeof heaterW === 'number' && typeof fanW === 'number'
+      ? heaterW + fanW
+      : '—'
 
   return (
     <div
@@ -147,7 +89,7 @@ export default function SensorDisplayPanel({
         right: 16,
         top: 72,
         zIndex: 200,
-        width: 280,
+        width: 290,
         padding: '14px 16px',
         borderRadius: 12,
         border: '1px solid rgba(126, 200, 255, 0.35)',
@@ -168,10 +110,27 @@ export default function SensorDisplayPanel({
       >
         DISPLAY (REAL-TIME)
       </div>
-      {row('Moisture content', `${moisturePercent.toFixed(1)} %`)}
+      {row('Applied water', simulatedWaterMl != null ? `${simulatedWaterMl} mL` : '—')}
+      {row('Moisture content', pctDisplay)}
       {row('Moisture level', moistureLevel)}
-      {row('Weight', `${weightGrams} g`)}
-      {row('Drying time', `${dryingSeconds} s`)}
+      {row('Estimated mass', typeof weightGrams === 'number' ? `${weightGrams} g` : weightGrams)}
+      {row('Drying segment', dripTimer)}
+      {row(
+        'Preset (heater / blower)',
+        `${String(heaterLevel)} / ${String(fanLevel)}`
+      )}
+      {row(
+        'Heater (nominal)',
+        typeof heaterW === 'number' ? `~${heaterW} W` : `${heaterW}`
+      )}
+      {row(
+        'Blower (nominal)',
+        typeof fanW === 'number' ? `~${fanW} W` : `${fanW}`
+      )}
+      {row(
+        'Approx. electrical (sum)',
+        typeof approxLoadW === 'number' ? `~${approxLoadW} W` : `${approxLoadW}`
+      )}
       <div
         style={{
           display: 'flex',
@@ -193,7 +152,8 @@ export default function SensorDisplayPanel({
           lineHeight: 1.35,
         }}
       >
-        Simulated values for demo — wire to sensors / PLC when available.
+        Modeled readings for prototyping. Nominal watts are preset labels (design
+        targets), not a live power meter. Connect sensors or PLC for measured data.
       </div>
     </div>
   )
