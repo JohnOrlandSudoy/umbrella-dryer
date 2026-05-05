@@ -6,7 +6,7 @@ const WOOD = '#3d2d22'
 const SHAFT_METAL = '#6a6f78'
 const STRAP = '#0d0d0f'
 
-/** Lapad ng saradong canopy (cone) sa inner group space (theoretical plane). */
+/** Closed canopy top plane in inner group space (cone + stem meet). */
 const CANOPY_TOP_Y = -0.2 + 0.31
 const STEM_MOUNT_Y = CANOPY_TOP_Y - 0.034
 
@@ -28,24 +28,77 @@ function useJHookCurve(scale = 1) {
   }, [s])
 }
 
-function LongUmbrella({ fabric, wetness, currentStep, jCurve }) {
+/** Fabric canopy: physical layer + sheen reads closer to real polyester / nylon. */
+function FabricCanopyPhysical({
+  color,
+  roughness,
+  metalness,
+  envMapIntensity,
+  sheen,
+  sheenRoughness,
+  wetness,
+}) {
+  const sheenColor = useMemo(() => color.clone().multiplyScalar(1.06), [color])
+  const dampClearcoat = 0.02 + Math.min(0.12, wetness * 0.1)
+  return (
+    <meshPhysicalMaterial
+      color={color}
+      roughness={roughness}
+      metalness={metalness}
+      envMapIntensity={envMapIntensity}
+      sheen={sheen}
+      sheenRoughness={sheenRoughness}
+      sheenColor={sheenColor}
+      clearcoat={dampClearcoat}
+      clearcoatRoughness={0.55}
+      side={THREE.DoubleSide}
+    />
+  )
+}
+
+function LongUmbrella({ fabric, wetness, currentStep, jCurve, fabricSurface }) {
+  const rimR = 0.104
   return (
     <group scale={0.34}>
+      {/* Smooth dome canopy (no low-poly facet look) */}
       <mesh castShadow receiveShadow rotation={[Math.PI, 0, 0]} position={[0, -0.2, 0]}>
-        <coneGeometry args={[0.11, 0.62, 3]} />
-        <meshStandardMaterial
+        <coneGeometry args={[0.102, 0.58, 22, 6]} />
+        <FabricCanopyPhysical
           color={fabric}
-          roughness={0.94}
-          metalness={0.02}
-          envMapIntensity={0.28}
-          flatShading
-          side={THREE.DoubleSide}
+          roughness={fabricSurface.roughness}
+          metalness={fabricSurface.metalness}
+          envMapIntensity={fabricSurface.envMapIntensity}
+          sheen={fabricSurface.sheen}
+          sheenRoughness={fabricSurface.sheenRoughness}
+          wetness={wetness}
+        />
+      </mesh>
+
+      {/* Stretcher / hub ring where ribs meet */}
+      <mesh castShadow rotation={[Math.PI / 2, 0, 0]} position={[0, STEM_MOUNT_Y + 0.012, 0]}>
+        <torusGeometry args={[rimR, 0.0045, 8, 36]} />
+        <meshStandardMaterial
+          color="#4a4f58"
+          roughness={0.45}
+          metalness={0.65}
+          envMapIntensity={0.45}
+        />
+      </mesh>
+
+      {/* Metal tip cap */}
+      <mesh castShadow position={[0, -0.486, 0]}>
+        <sphereGeometry args={[0.012, 14, 12]} />
+        <meshStandardMaterial
+          color={SHAFT_METAL}
+          roughness={0.32}
+          metalness={0.82}
+          envMapIntensity={0.62}
         />
       </mesh>
 
       <group position={[0, STEM_MOUNT_Y, 0]}>
         <mesh castShadow position={[0, 0.008, 0]}>
-          <cylinderGeometry args={[0.0125, 0.0115, 0.02, 10]} />
+          <cylinderGeometry args={[0.0125, 0.0115, 0.02, 16]} />
           <meshStandardMaterial
             color={SHAFT_METAL}
             roughness={0.35}
@@ -55,7 +108,7 @@ function LongUmbrella({ fabric, wetness, currentStep, jCurve }) {
         </mesh>
 
         <mesh castShadow position={[0, 0.055, 0]}>
-          <cylinderGeometry args={[0.0055, 0.0055, 0.1, 10]} />
+          <cylinderGeometry args={[0.0055, 0.0055, 0.1, 12]} />
           <meshStandardMaterial
             color={SHAFT_METAL}
             roughness={0.4}
@@ -65,12 +118,12 @@ function LongUmbrella({ fabric, wetness, currentStep, jCurve }) {
         </mesh>
 
         <mesh castShadow position={[0, 0.118, 0]}>
-          <cylinderGeometry args={[0.018, 0.016, 0.07, 12]} />
+          <cylinderGeometry args={[0.018, 0.016, 0.07, 16]} />
           <meshStandardMaterial color={WOOD} roughness={0.88} metalness={0.02} />
         </mesh>
 
         <mesh castShadow position={[0, 0.166, 0]}>
-          <tubeGeometry args={[jCurve, 28, 0.0065, 8, false]} />
+          <tubeGeometry args={[jCurve, 32, 0.0065, 10, false]} />
           <meshStandardMaterial
             color={SHAFT_METAL}
             roughness={0.38}
@@ -84,12 +137,16 @@ function LongUmbrella({ fabric, wetness, currentStep, jCurve }) {
         currentStep <= 3 &&
         [-0.035, 0, 0.035].map((x, i) => (
           <mesh key={i} position={[x, -0.42, 0.02]}>
-            <sphereGeometry args={[0.003, 4, 4]} />
-            <meshStandardMaterial
+            <sphereGeometry args={[0.003, 10, 8]} />
+            <meshPhysicalMaterial
               color="#7ec8ff"
               transparent
-              opacity={0.35 * wetness}
-              roughness={0.3}
+              opacity={0.38 * wetness}
+              roughness={0.22}
+              metalness={0}
+              transmission={0.35}
+              thickness={0.08}
+              ior={1.33}
             />
           </mesh>
         ))}
@@ -97,8 +154,8 @@ function LongUmbrella({ fabric, wetness, currentStep, jCurve }) {
   )
 }
 
-/** Compact folding: tip → nakasaklob na body → metal → plastic grip → J (pataas). */
-function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
+/** Compact folding canopy with smoother fabric shell. */
+function FoldingUmbrella({ fabric, wetness, currentStep, jCurve, fabricSurface }) {
   const strapProps = useMemo(
     () => ({
       color: STRAP,
@@ -112,28 +169,48 @@ function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
   return (
     <group scale={0.42}>
       <mesh castShadow position={[0, -0.318, 0]}>
-        <cylinderGeometry args={[0.02, 0.02, 0.032, 12]} />
-        <meshStandardMaterial color={fabric} roughness={0.88} metalness={0.02} />
+        <sphereGeometry args={[0.021, 14, 12]} />
+        <FabricCanopyPhysical
+          color={fabric}
+          roughness={fabricSurface.roughness * 0.96}
+          metalness={fabricSurface.metalness}
+          envMapIntensity={fabricSurface.envMapIntensity * 0.92}
+          sheen={fabricSurface.sheen * 0.95}
+          sheenRoughness={fabricSurface.sheenRoughness * 1.02}
+          wetness={wetness}
+        />
       </mesh>
 
       <mesh castShadow receiveShadow position={[0, -0.14, 0]}>
-        <cylinderGeometry args={[0.052, 0.05, 0.32, 20]} />
-        <meshStandardMaterial
+        <cylinderGeometry args={[0.052, 0.05, 0.32, 28]} />
+        <FabricCanopyPhysical
           color={fabric}
-          roughness={0.91}
-          metalness={0.03}
-          envMapIntensity={0.25}
+          roughness={fabricSurface.roughness}
+          metalness={fabricSurface.metalness}
+          envMapIntensity={fabricSurface.envMapIntensity}
+          sheen={fabricSurface.sheen}
+          sheenRoughness={fabricSurface.sheenRoughness}
+          wetness={wetness}
+        />
+      </mesh>
+
+      {/* Subtle fabric seam / panel break */}
+      <mesh castShadow position={[0, -0.22, 0.051]} rotation={[0, 0, 0.08]}>
+        <boxGeometry args={[0.004, 0.22, 0.012]} />
+        <meshStandardMaterial
+          color={fabric.clone().multiplyScalar(0.82)}
+          roughness={0.95}
+          metalness={0.02}
         />
       </mesh>
 
       <mesh castShadow position={[0, -0.1, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.056, 0.0085, 8, 28]} />
+        <torusGeometry args={[0.056, 0.0085, 10, 36]} />
         <meshStandardMaterial {...strapProps} />
       </mesh>
 
-      {/* Metal collar + shaft (dikit sa tuktok ng nakasaklob na pack, ~y=0.02) */}
       <mesh castShadow position={[0, 0.014, 0]}>
-        <cylinderGeometry args={[0.011, 0.01, 0.018, 10]} />
+        <cylinderGeometry args={[0.011, 0.01, 0.018, 14]} />
         <meshStandardMaterial
           color={SHAFT_METAL}
           roughness={0.35}
@@ -142,7 +219,7 @@ function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
         />
       </mesh>
       <mesh castShadow position={[0, 0.055, 0]}>
-        <cylinderGeometry args={[0.0048, 0.0048, 0.072, 10]} />
+        <cylinderGeometry args={[0.0048, 0.0048, 0.072, 12]} />
         <meshStandardMaterial
           color={SHAFT_METAL}
           roughness={0.4}
@@ -152,25 +229,25 @@ function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
       </mesh>
 
       <mesh castShadow position={[0, 0.118, 0]}>
-        <cylinderGeometry args={[0.021, 0.018, 0.048, 14]} />
+        <cylinderGeometry args={[0.021, 0.018, 0.048, 16]} />
         <meshStandardMaterial color="#252528" roughness={0.55} metalness={0.08} />
       </mesh>
       <mesh castShadow position={[0, 0.162, 0]}>
-        <cylinderGeometry args={[0.017, 0.017, 0.042, 14]} />
+        <cylinderGeometry args={[0.017, 0.017, 0.042, 16]} />
         <meshStandardMaterial color="#2a2a2e" roughness={0.5} metalness={0.06} />
       </mesh>
       <mesh castShadow position={[0, 0.2, 0]}>
-        <cylinderGeometry args={[0.02, 0.0185, 0.036, 14]} />
+        <cylinderGeometry args={[0.02, 0.0185, 0.036, 16]} />
         <meshStandardMaterial color="#252528" roughness={0.55} metalness={0.08} />
       </mesh>
 
       <mesh castShadow position={[0.022, 0.222, 0]} rotation={[0, 0, Math.PI / 2]}>
-        <torusGeometry args={[0.014, 0.0028, 6, 16, Math.PI * 1.65]} />
+        <torusGeometry args={[0.014, 0.0028, 8, 20, Math.PI * 1.65]} />
         <meshStandardMaterial color="#1a1a1d" roughness={0.85} metalness={0.02} />
       </mesh>
 
       <mesh castShadow position={[0, 0.248, 0]}>
-        <tubeGeometry args={[jCurve, 24, 0.0055, 8, false]} />
+        <tubeGeometry args={[jCurve, 28, 0.0055, 10, false]} />
         <meshStandardMaterial
           color={SHAFT_METAL}
           roughness={0.38}
@@ -183,12 +260,16 @@ function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
         currentStep <= 3 &&
         [-0.028, 0, 0.028].map((x, i) => (
           <mesh key={i} position={[x, -0.2, 0.055]}>
-            <sphereGeometry args={[0.0028, 4, 4]} />
-            <meshStandardMaterial
+            <sphereGeometry args={[0.0028, 10, 8]} />
+            <meshPhysicalMaterial
               color="#7ec8ff"
               transparent
-              opacity={0.32 * wetness}
-              roughness={0.3}
+              opacity={0.34 * wetness}
+              roughness={0.22}
+              metalness={0}
+              transmission={0.32}
+              thickness={0.06}
+              ior={1.33}
             />
           </mesh>
         ))}
@@ -197,13 +278,15 @@ function FoldingUmbrella({ fabric, wetness, currentStep, jCurve }) {
 }
 
 /**
- * @param {'long' | 'folding'} variant — mahaba (pink sketch) o compact folding.
+ * @param {'long' | 'folding'} variant
+ * @param {'polyester' | 'nylon'} fabricMaterial — canopy PBR hints only (demo)
  */
 export default function UmbrellaObject({
   position = [0, 0.36, 0.05],
   targetPosition = [0, 0.36, 0.05],
   hangEuler = [0.07, -0.4, 0.05],
   variant = 'long',
+  fabricMaterial = 'polyester',
   color = '#9b2d3d',
   wetness = 1.0,
   visible = false,
@@ -218,6 +301,25 @@ export default function UmbrellaObject({
   onArrivedRef.current = onArrived
   const jCurveLong = useJHookCurve(1)
   const jCurveFolding = useJHookCurve(0.58)
+
+  const fabricSurface = useMemo(() => {
+    if (fabricMaterial === 'nylon') {
+      return {
+        roughness: 0.78,
+        metalness: 0.06,
+        envMapIntensity: 0.48,
+        sheen: 0.62,
+        sheenRoughness: 0.4,
+      }
+    }
+    return {
+      roughness: 0.9,
+      metalness: 0.03,
+      envMapIntensity: 0.34,
+      sheen: 0.45,
+      sheenRoughness: 0.55,
+    }
+  }, [fabricMaterial])
 
   useEffect(() => {
     if (!visible || !groupRef.current) return
@@ -298,6 +400,7 @@ export default function UmbrellaObject({
             wetness={wetness}
             currentStep={currentStep}
             jCurve={jCurveFolding}
+            fabricSurface={fabricSurface}
           />
         ) : (
           <LongUmbrella
@@ -305,6 +408,7 @@ export default function UmbrellaObject({
             wetness={wetness}
             currentStep={currentStep}
             jCurve={jCurveLong}
+            fabricSurface={fabricSurface}
           />
         )}
       </group>

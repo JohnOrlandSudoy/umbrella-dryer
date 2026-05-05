@@ -37,6 +37,22 @@ function ensureMaterialNames(mesh) {
   })
 }
 
+/** Upper duplicate control — hidden for a simpler, single-button panel */
+function isTopControlToHide(name) {
+  const n = (name || '').toLowerCase().trim()
+  if (!n) return false
+  if (n === 'activation_button' || n.startsWith('activation_button')) return true
+  if (n === 'button_housing') return true
+  if (n.startsWith('button_housing') && !n.includes('activate')) return true
+  return false
+}
+
+/** Lower panel: green face + housing (kept visible) */
+function isBottomActivateButtonPartName(name) {
+  const n = (name || '').toLowerCase().trim()
+  return n.startsWith('activate_button_face') || n.startsWith('activate_button_housing')
+}
+
 function logPathFromFbx(fbx, o) {
   const parts = []
   let p = o
@@ -131,6 +147,7 @@ export default function UmbrellaStation({ doorVisible = true, onModelHover }) {
   const fbx = useFBX('/UmbrellaDryer.fbx')
   const { camera, gl } = useThree()
   const doorAssemblyRef = useRef()
+  const activateButtonMeshesRef = useRef([])
 
   useEffect(() => {
     fbx.scale.setScalar(0.01)
@@ -208,6 +225,21 @@ export default function UmbrellaStation({ doorVisible = true, onModelHover }) {
       }
     })
 
+    fbx.traverse((child) => {
+      if (!child.isMesh) return
+      if (isTopControlToHide(child.name)) {
+        child.visible = false
+      }
+    })
+
+    const activateButtonMeshes = []
+    fbx.traverse((child) => {
+      if (!child.isMesh) return
+      if (!isBottomActivateButtonPartName(child.name)) return
+      activateButtonMeshes.push(child)
+    })
+    activateButtonMeshesRef.current = activateButtonMeshes
+
     const box = new THREE.Box3().setFromObject(fbx)
     const center = box.getCenter(new THREE.Vector3())
     fbx.position.sub(center)
@@ -234,16 +266,21 @@ export default function UmbrellaStation({ doorVisible = true, onModelHover }) {
       const hit = hits.find((h) => h.object?.isMesh)
       if (hit?.object) {
         const mesh = hit.object
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        const isActivateButton = isBottomActivateButtonPartName(mesh.name)
+        const hoveredMeshes = isActivateButton ? activateButtonMeshesRef.current : [mesh]
+        const mats = hoveredMeshes.flatMap((msh) =>
+          Array.isArray(msh.material) ? msh.material : [msh.material]
+        )
         const matNames = mats.map((m, i) => {
           const raw = typeof m?.name === 'string' ? m.name.trim() : ''
           return raw || `${m?.type || 'Material'}[${i}]`
         })
+        const uniqueMatNames = [...new Set(matNames)]
         onModelHover?.({
           x: e.clientX + 14,
           y: e.clientY + 14,
-          mesh: mesh.name || '(unnamed mesh)',
-          materials: matNames,
+          mesh: isActivateButton ? 'Activate Button' : mesh.name || '(unnamed mesh)',
+          materials: uniqueMatNames,
         })
       } else {
         onModelHover?.(null)

@@ -18,6 +18,7 @@ export default function SensorDisplayPanel({
   moisturePercent,
   simulatedWaterMl,
   umbrellaVariant,
+  umbrellaFabricMaterial = 'polyester',
   currentStep,
   dryingElapsedSec = 0,
   dryingTotalSec = null,
@@ -51,6 +52,13 @@ export default function SensorDisplayPanel({
   } else {
     systemStatus = SS.COMPLETE
   }
+
+  const fabricLabel =
+    umbrellaFabricMaterial === 'nylon'
+      ? 'Nylon'
+      : umbrellaFabricMaterial === 'polyester'
+        ? 'Polyester'
+        : String(umbrellaFabricMaterial)
 
   const moistureLevel = umbrellaLoaded ? moistureLevelLabel(moisturePercent) : '—'
   const pctDisplay =
@@ -110,6 +118,11 @@ export default function SensorDisplayPanel({
       >
         DISPLAY (REAL-TIME)
       </div>
+      {row(
+        'Umbrella shape',
+        umbrellaVariant === 'folding' ? 'Folding (compact)' : 'Stick (long)'
+      )}
+      {row('Canopy fabric', fabricLabel)}
       {row('Applied water', simulatedWaterMl != null ? `${simulatedWaterMl} mL` : '—')}
       {row('Moisture content', pctDisplay)}
       {row('Moisture level', moistureLevel)}

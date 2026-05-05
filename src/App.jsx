@@ -18,9 +18,10 @@ import {
 
 const DOOR_AUTO_HIDDEN_STEPS = [1, 2, 5]
 
-/** Hook / canopy position inside chamber (raised for more realistic hanger height) */
-const UMBRELLA_INSIDE_POS = [0.15, -0.5, 0.06]
-const UMBRELLA_HANG_EULER = [0.12, -0.72, 0.045]
+/** Hook / canopy anchor inside chamber (world space; lower Y = hangs further down on rod) */
+const UMBRELLA_INSIDE_POS = [0.15, -0.68, 0.06]
+/** Slight tilt so canopy reads naturally under the carousel arm */
+const UMBRELLA_HANG_EULER = [0.1, -0.7, 0.04]
 
 const UMBRELLA_COLORS = {
   long: '#9b2d3d',
@@ -41,6 +42,8 @@ export default function App() {
   const [umbrellaVisible, setUmbrellaVisible] = useState(false)
   const [umbrellaArrived, setUmbrellaArrived] = useState(false)
   const [umbrellaVariant, setUmbrellaVariant] = useState('long')
+  /** Canopy fabric for procedural umbrella visuals */
+  const [umbrellaFabricMaterial, setUmbrellaFabricMaterial] = useState('polyester')
   const [showDoorManual, setShowDoorManual] = useState(true)
 
   /** Preset before roll (also used when manual Next reaches insert step) */
@@ -264,12 +267,13 @@ export default function App() {
           <UmbrellaStation doorVisible={doorVisible} onModelHover={handleModelHover} />
 
           <UmbrellaObject
-            key={umbrellaVariant}
+            key={`${umbrellaVariant}-${umbrellaFabricMaterial}`}
             visible={umbrellaVisible}
             position={UMBRELLA_INSIDE_POS}
             targetPosition={UMBRELLA_INSIDE_POS}
             hangEuler={UMBRELLA_HANG_EULER}
             variant={umbrellaVariant}
+            fabricMaterial={umbrellaFabricMaterial}
             color={UMBRELLA_COLORS[umbrellaVariant]}
             wetness={visualWetness}
             currentStep={currentStep}
@@ -373,7 +377,7 @@ export default function App() {
           >
             Umbrella type
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
             <button
               type="button"
               onClick={() => setUmbrellaVariant('long')}
@@ -419,6 +423,64 @@ export default function App() {
               Folding (compact)
             </button>
           </div>
+          <div
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: '#7ec8ff',
+              marginBottom: 8,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+            }}
+          >
+            Canopy fabric
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              onClick={() => setUmbrellaFabricMaterial('polyester')}
+              style={{
+                padding: '8px 12px',
+                borderRadius: 8,
+                border:
+                  umbrellaFabricMaterial === 'polyester'
+                    ? '1px solid #00bfff'
+                    : '1px solid rgba(255,255,255,0.2)',
+                background:
+                  umbrellaFabricMaterial === 'polyester'
+                    ? 'rgba(0, 191, 255, 0.2)'
+                    : 'rgba(255,255,255,0.06)',
+                color: '#e8f1ff',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Polyester
+            </button>
+            <button
+              type="button"
+              onClick={() => setUmbrellaFabricMaterial('nylon')}
+              style={{
+                padding: '8px 12px',
+                borderRadius: 8,
+                border:
+                  umbrellaFabricMaterial === 'nylon'
+                    ? '1px solid #00bfff'
+                    : '1px solid rgba(255,255,255,0.2)',
+                background:
+                  umbrellaFabricMaterial === 'nylon'
+                    ? 'rgba(0, 191, 255, 0.2)'
+                    : 'rgba(255,255,255,0.06)',
+                color: '#e8f1ff',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Nylon
+            </button>
+          </div>
         </div>
       </div>
 
@@ -427,6 +489,7 @@ export default function App() {
         moisturePercent={moisturePercent}
         simulatedWaterMl={simulatedWaterMl}
         umbrellaVariant={umbrellaVariant}
+        umbrellaFabricMaterial={umbrellaFabricMaterial}
         currentStep={currentStep}
         dryingElapsedSec={dryingElapsedSec}
         dryingTotalSec={currentStep === 4 ? plannedDryingSec : null}
